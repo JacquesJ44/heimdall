@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import axios from "./AxiosInstance";
 import TableExportButtons from "./TableExportButtons.jsx";
+import TreeLine from "./TreeLine.jsx";
 import { jwtDecode } from "jwt-decode";
 
 const Summary = () => {
@@ -84,34 +85,29 @@ const Summary = () => {
     // Step 2: Assign parent relationships using parentSites mapping
     Object.keys(parentMapping).forEach((parent) => {
       parentMapping[parent].forEach((childName) => {
-        if (siteMap[childName]) {
+        if (siteMap[childName] && siteMap[parent]) {
           siteMap[childName].parent_site = parent;
           siteMap[childName].isChild = true;
-          if (siteMap[parent]) {
-            siteMap[parent].children.push(siteMap[childName]);
-          }
+          siteMap[parent].children.push(siteMap[childName]);
         }
       });
     });
 
     // Step 3: Calculate totals (self + children)
+    // Use the children's self values: their totals may not be calculated yet.
     Object.values(siteMap).forEach((site) => {
-      if (site.children.length > 0) {
-        site.total_revenue =
-          site.self_revenue +
-          site.children.reduce((sum, c) => sum + c.total_revenue, 0);
-        site.running_cost =
-          site.self_running +
-          site.children.reduce((sum, c) => sum + c.running_cost, 0);
-        site.net_profit =
-          site.self_net +
-          site.children.reduce((sum, c) => sum + c.net_profit, 0);
-      } else {
-        // No children → totals = self
-        site.total_revenue = site.self_revenue;
-        site.running_cost = site.self_running;
-        site.net_profit = site.self_net;
-      }
+      site.total_revenue = site.children.reduce(
+        (sum, c) => sum + c.self_revenue,
+        site.self_revenue
+      );
+      site.running_cost = site.children.reduce(
+        (sum, c) => sum + c.self_running,
+        site.self_running
+      );
+      site.net_profit = site.children.reduce(
+        (sum, c) => sum + c.self_net,
+        site.self_net
+      );
     });
 
     // Step 4: Return only top-level sites (not children)
@@ -213,8 +209,11 @@ const Summary = () => {
 
               {/* Parent self */}
               {parent.children.length > 0 && (
-                <tr key={`${parent.site_name}-self`} className="border-t">
-                  <td className="p-3 pl-8">— {parent.site_name}</td>
+                <tr key={`${parent.site_name}-self`} className="border-t text-sm text-base-content/60">
+                  <td className="relative p-3 pl-8">
+                    <TreeLine className="left-4" />
+                    {parent.site_name}
+                  </td>
                   <td className="p-3">{formatCurrency(parent.self_revenue)}</td>
                   <td className="p-3">{formatCurrency(parent.self_running)}</td>
                   <td className="p-3">{formatCurrency(parent.self_net)}</td>
@@ -223,8 +222,11 @@ const Summary = () => {
 
               {/* Children */}
               {parent.children.map((child) => (
-                <tr key={child.site_name} className="border-t">
-                  <td className="p-3 pl-8">— {child.site_name}</td>
+                <tr key={child.site_name} className="border-t text-sm text-base-content/60">
+                  <td className="relative p-3 pl-8">
+                    <TreeLine className="left-4" />
+                    {child.site_name}
+                  </td>
                   <td className="p-3">{formatCurrency(child.total_revenue)}</td>
                   <td className="p-3">{formatCurrency(child.running_cost)}</td>
                   <td className="p-3">{formatCurrency(child.net_profit)}</td>
@@ -234,7 +236,7 @@ const Summary = () => {
               {/* Independent site (no children) */}
               {parent.children.length === 0 && !parent.isChild && (
                 <tr className="border-t">
-                  <td className="p-3">{parent.site_name}</td>
+                  <td className="p-3 font-semibold">{parent.site_name}</td>
                   <td className="p-3">{formatCurrency(parent.total_revenue)}</td>
                   <td className="p-3">{formatCurrency(parent.running_cost)}</td>
                   <td className="p-3">{formatCurrency(parent.net_profit)}</td>

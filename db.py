@@ -174,13 +174,13 @@ class DbUtil:
 
     # DB OPS WITH SITES
     # Save a new site
-    def save_site(self, name, street, suburb, running_cost):
+    def save_site(self, name, street, suburb, running_cost, parent_id=None, management_emails=None):
         con = self.get_connection()
         
         try:
             with con.cursor() as c:
                 c.execute(
-                    'INSERT INTO sites (name, street, suburb, running_cost) VALUES (%s, %s, %s, %s)', (name, street, suburb, running_cost)
+                    'INSERT INTO sites (name, street, suburb, running_cost, parent_id, management_emails) VALUES (%s, %s, %s, %s, %s, %s)', (name, street, suburb, running_cost, parent_id, management_emails)
                 ) 
                 con.commit()
                 return c.lastrowid
@@ -231,13 +231,13 @@ class DbUtil:
             con.close()
     
     # Edit a site
-    def edit_site(self, id, name, street, suburb, running_cost):
+    def edit_site(self, id, name, street, suburb, running_cost, parent_id=None, management_emails=None):
         con = self.get_connection()
 
         try:
             with con.cursor() as c:
                 c.execute(
-                    'UPDATE sites SET name = %s, street = %s, suburb = %s, running_cost = %s WHERE id = %s', (name, street, suburb, running_cost, id)
+                    'UPDATE sites SET name = %s, street = %s, suburb = %s, running_cost = %s, parent_id = %s, management_emails = %s WHERE id = %s', (name, street, suburb, running_cost, parent_id, management_emails, id)
                 )
                 con.commit()
                 # print("c.rowcount:", c.rowcount)
@@ -245,6 +245,34 @@ class DbUtil:
         finally:
             con.close()
     
+    # Map each parent site name to its child site names.
+    # With a user_id, only sites assigned to that user are included.
+    def get_parent_sites(self, user_id=None):
+        query = """
+            SELECT parent.name, child.name
+            FROM sites child
+            INNER JOIN sites parent ON child.parent_id = parent.id
+        """
+        params = ()
+        if user_id is not None:
+            query += """
+                INNER JOIN client_site_access ca ON ca.site_id = child.id AND ca.user_id = %s
+                INNER JOIN client_site_access pa ON pa.site_id = parent.id AND pa.user_id = %s
+            """
+            params = (user_id, user_id)
+        query += " ORDER BY parent.name, child.name"
+
+        con = self.get_connection()
+        try:
+            with con.cursor() as c:
+                c.execute(query, params)
+                groups = {}
+                for parent, child in c.fetchall():
+                    groups.setdefault(parent, []).append(child)
+                return groups
+        finally:
+            con.close()
+
     # Delete a site
     def delete_site(self, site_id):
         con = self.get_connection()

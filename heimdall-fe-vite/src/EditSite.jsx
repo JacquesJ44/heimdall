@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import axios from './AxiosInstance'
+import ParentSiteSelect from './ParentSiteSelect'
+import ManagementEmailsInput from './ManagementEmailsInput'
 
 const EditSite = () => {
 
@@ -10,6 +12,8 @@ const EditSite = () => {
     const [street, setStreet] = useState('');
     const [suburb, setSuburb] = useState('');
     const [running_cost, setRunningCost] = useState('');
+    const [parent_id, setParentId] = useState('');
+    const [management_emails, setManagementEmails] = useState('');
 
     const [showSuccess, setShowSuccess] = useState(false)
     
@@ -24,6 +28,8 @@ const EditSite = () => {
             setStreet(data.street);
             setSuburb(data.suburb);
             setRunningCost(data.running_cost);
+            setParentId(data.parent_id ?? '');
+            setManagementEmails(data.management_emails ?? '');
           })
           .catch(error => {
             console.error('Error fetching data:', error);
@@ -33,7 +39,7 @@ const EditSite = () => {
     const handleSubmit = async e => {
         e.preventDefault();
         try {
-          const response = await axios.put(`/api/sites/editsite/${id}`, { name, street, suburb, running_cost });
+          const response = await axios.put(`/api/sites/editsite/${id}`, { name, street, suburb, running_cost, parent_id, management_emails });
         //   console.log('RESPONSE:', response);
           setShowSuccess(true);
           // Wait 1.5 seconds before reloading
@@ -41,7 +47,7 @@ const EditSite = () => {
           navigate('/sites');
             }, 1500);
         } catch (error) {
-          alert(error.response.data.error);
+          alert(error.response.data.msg || error.response.data.error);
         }
       };
 
@@ -101,6 +107,10 @@ const EditSite = () => {
                                 onChange={(e) => setRunningCost(e.target.value)}
                                 />
                         </div>
+
+                        <ParentSiteSelect value={parent_id} onChange={setParentId} siteId={Number(id)} />
+
+                                                <ManagementEmailsInput value={management_emails} onChange={setManagementEmails} />
 
                         <div className="form-control mt-6">
                             <button className="btn btn-accent">Update</button>

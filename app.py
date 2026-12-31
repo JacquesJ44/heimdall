@@ -344,6 +344,57 @@ def sites():
     # pprint(x)
     return jsonify(x)
     
+# Sites nest one level deep: a parent can't have a parent of its own
+def validate_parent_site(parent_id, site_id=None):
+    if parent_id in (None, ""):
+        return None, None
+
+    sites_by_id = {site["id"]: site for site in db.get_all_sites()}
+    try:
+        parent = sites_by_id.get(int(parent_id))
+    except (TypeError, ValueError):
+        parent = None
+
+    if parent is None:
+        return None, "Parent site not found"
+    if parent["id"] == site_id:
+        return None, "A site cannot be its own parent"
+    if parent["parent_id"] is not None:
+        return None, "The selected parent is already a child of another site"
+    if any(site["parent_id"] == site_id for site in sites_by_id.values() if site_id is not None):
+        return None, "This site has child sites, so it cannot have a parent"
+    return parent["id"], None
+
+def is_valid_email(address, check_deliverability=True):
+    # Inbox mode works with fictional .invalid/.test addresses
+    test_inbox = app.config["MAIL_DELIVERY_MODE"] == "inbox"
+    if test_inbox and address.lower().endswith(".invalid"):
+        address = address[:-len(".invalid")] + ".test"
+    try:
+        validate_email(
+            address,
+            check_deliverability=check_deliverability and not test_inbox,
+            test_environment=test_inbox,
+        )
+    except EmailNotValidError:
+        return False
+    return True
+
+# Split a list of addresses, dropping blanks and repeats
+def parse_emails(value):
+    unique = {}
+    for address in re.split(r"[,;\s]+", value or ""):
+        if address:
+            unique.setdefault(address.lower(), address)
+    return list(unique.values())
+
+def clean_management_emails(value):
+    addresses = parse_emails(value)
+    invalid = [a for a in addresses if not is_valid_email(a, check_deliverability=False)]
+    if invalid:
+        return None, f"Invalid management email: {', '.join(invalid)}"
+    return ", ".join(addresses) or None, None
+
 # Add a site
 @app.route("/api/sites/addsite", methods=["POST"])
 @jwt_required()
@@ -383,8 +434,16 @@ def add_site():
     if row:
         return jsonify({"msg": "Site already exists!"}), 400
 
+    parent_id, error = validate_parent_site(data.get('parent_id'))
+    if error:
+        return jsonify({"msg": error}), 400
+
+    management_emails, error = clean_management_emails(data.get('management_emails'))
+    if error:
+        return jsonify({"msg": error}), 400
+
     # Save site
-    db.save_site(data['name'], data['street'], data['suburb'], runningCost)
+    db.save_site(data['name'], data['street'], data['suburb'], runningCost, parent_id, management_emails)
     return jsonify({'message': 'Site added successfully'}), 200
 
 # Delete a site
@@ -405,6 +464,9 @@ def delete_site():
     site_id = data.get('id')
     if not site_id:
         return jsonify({'error': 'Missing site ID'}), 400
+
+    if any(site["parent_id"] == site_id for site in db.get_all_sites()):
+        return jsonify({'error': 'Cannot delete - this site has child sites. Move them first.'}), 400
 
     success = db.delete_site(site_id)
     
@@ -448,8 +510,15 @@ def edit_site(site_id):
         except (InvalidOperation, ValueError):
             return jsonify({"msg": "Invalid running cost. Must be a valid decimal value."}), 400
 
-        
-        success = db.edit_site(site_id, data['name'], data['street'], data['suburb'], runningCost)
+        parent_id, error = validate_parent_site(data.get('parent_id'), site_id)
+        if error:
+            return jsonify({"msg": error}), 400
+
+        management_emails, error = clean_management_emails(data.get('management_emails'))
+        if error:
+            return jsonify({"msg": error}), 400
+
+        success = db.edit_site(site_id, data['name'], data['street'], data['suburb'], runningCost, parent_id, management_emails)
         if success > 0: 
             return jsonify({'message': 'Site edited successfully'}), 200
         else:
@@ -1234,12 +1303,8 @@ def summary():
 @app.route("/api/parent-sites", methods=["GET"])
 @jwt_required()
 def parent_sites():
-    # Example structure from DB
-    data = {
-        "4 on O": ["343 on B", "146 on M"],
-        "6 on N": ["100 on M"],
-    }
-    return jsonify(data)
+    user_id = get_jwt_identity() if get_jwt().get("role") == "client" else None
+    return jsonify(db.get_parent_sites(user_id))
 
 
 # Route for the navbar
@@ -1369,18 +1434,9 @@ def send_bulk_email():
     valid_emails = []
     invalid_emails = []
     for email in tenants:
-        try:
-            test_inbox = app.config["MAIL_DELIVERY_MODE"] == "inbox"
-            address_to_check = email
-            if test_inbox and email.lower().endswith(".invalid"):
-                address_to_check = email[:-len(".invalid")] + ".test"
-            validate_email(
-                address_to_check,
-                check_deliverability=not test_inbox,
-                test_environment=test_inbox,
-            )
+        if is_valid_email(email):
             valid_emails.append(email)
-        except EmailNotValidError:
+        else:
             invalid_emails.append(email)
 
     # print("VALID EMAILS:")
@@ -1395,6 +1451,17 @@ def send_bulk_email():
     site = db.get_site_by_id(site_id)
     if site is None:
         return jsonify({"status": "error", "msg": "Site not found"}), 404
+
+    # The site's management addresses get a blind copy of the same message
+    tenant_addresses = {email.lower() for email in valid_emails}
+    management_emails = []
+    for email in parse_emails(site.get("management_emails")):
+        if email.lower() in tenant_addresses:
+            continue
+        if is_valid_email(email):
+            management_emails.append(email)
+        else:
+            invalid_emails.append(email)
 
     # Convert newlines to <br> for HTML formatting
     body_text_html = body_text.replace("\n", "<br>")
@@ -1417,7 +1484,7 @@ def send_bulk_email():
     msg = Message(
         subject=f"{subject} - {site['name']}",
         recipients=[recipient],
-        bcc=valid_emails,
+        bcc=valid_emails + management_emails,
         html=html_body
     )
     try:
@@ -1433,6 +1500,7 @@ def send_bulk_email():
         return jsonify({
             "status": "captured",
             "captured_for": f"{len(valid_emails)} out of {len(tenants)}",
+            "management_copies": len(management_emails),
             "invalid_emails": invalid_emails,
         }), 200
 
@@ -1440,6 +1508,7 @@ def send_bulk_email():
     return jsonify({
                 "status": "success",
                 "sent_to": f'{len(valid_emails)} out of {len(tenants)}',
+                "management_copies": len(management_emails),
                 "invalid_emails": invalid_emails
             }), 200
 

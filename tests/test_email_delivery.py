@@ -1,6 +1,7 @@
 import importlib
 import os
 import unittest
+from email import message_from_bytes
 from unittest.mock import patch
 
 from flask import Flask
@@ -130,6 +131,64 @@ class BulkEmailTests(unittest.TestCase):
         self.assertEqual(response.json["captured_for"], "1 out of 1")
         send.assert_called_once()
         save.assert_not_called()
+
+    def test_management_addresses_are_blind_copied_once(self):
+        site = {
+            "id": 1,
+            "name": "Example",
+            "management_emails": "CLIENT@example.invalid, boss@example.invalid, broken",
+        }
+        with patch.dict(self.app.config, {"MAIL_DELIVERY_MODE": "inbox"}), \
+             patch.object(self.module.db, "get_mail", return_value=("client@example.invalid",)), \
+             patch.object(self.module.db, "get_site_by_id", return_value=site), \
+             patch.object(self.module, "send_email") as send:
+            response = self.app.test_client().post(
+                "/api/send_bulk_email",
+                json={"site_id": 1, "subject": "Test", "body": "Hello"},
+                headers={"Authorization": f"Bearer {self.token}"},
+            )
+        self.assertEqual(
+            send.call_args.args[1].bcc,
+            ["client@example.invalid", "boss@example.invalid"],
+        )
+        self.assertEqual(response.json["management_copies"], 1)
+        self.assertEqual(response.json["invalid_emails"], ["broken"])
+
+    def test_live_bulk_email_does_not_reveal_any_recipient(self):
+        hidden = ["tenant1@example.com", "tenant2@example.com", "manager@example.com"]
+        site = {"id": 1, "name": "Example", "management_emails": hidden[2]}
+        with patch.dict(self.app.config, {"MAIL_DELIVERY_MODE": "live"}), \
+             patch.dict(os.environ, {"MAIL_DEFAULT_SENDER": "office@example.com"}), \
+             patch.object(self.module, "is_valid_email", return_value=True), \
+             patch.object(self.module.db, "get_mail", return_value=(", ".join(hidden[:2]),)), \
+             patch.object(self.module.db, "get_site_by_id", return_value=site), \
+             patch.object(self.module.db, "save_mail"), \
+             patch("flask_mail.smtplib.SMTP") as smtp:
+            response = self.app.test_client().post(
+                "/api/send_bulk_email",
+                json={"site_id": 1, "subject": "Test", "body": "Hello"},
+                headers={"Authorization": f"Bearer {self.token}"},
+            )
+        self.assertEqual(response.status_code, 200)
+        _, envelope, raw = smtp.return_value.sendmail.call_args.args[:3]
+        self.assertEqual(set(envelope), {"office@example.com", *hidden})
+        parsed = message_from_bytes(raw)
+        self.assertEqual(parsed["To"], "office@example.com")
+        self.assertIsNone(parsed["Cc"])
+        self.assertIsNone(parsed["Bcc"])
+        for address in hidden:
+            self.assertNotIn(address.encode(), raw)
+
+    def test_management_email_input_is_normalised_and_validated(self):
+        with patch.dict(self.app.config, {"MAIL_DELIVERY_MODE": "inbox"}):
+            self.assertEqual(
+                self.module.clean_management_emails("a@example.invalid;\nb@example.invalid, A@example.invalid,"),
+                ("a@example.invalid, b@example.invalid", None),
+            )
+            self.assertEqual(self.module.clean_management_emails(""), (None, None))
+            value, error = self.module.clean_management_emails("a@example.invalid, nope")
+        self.assertIsNone(value)
+        self.assertIn("nope", error)
 
     def test_disabled_bulk_email_returns_error_without_querying_or_sending(self):
         with patch.dict(self.app.config, {"MAIL_DELIVERY_MODE": "disabled"}), \

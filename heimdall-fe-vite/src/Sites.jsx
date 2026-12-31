@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, Pencil, Trash2, Mail } from "lucide-react";
+import { Plus, Pencil, Trash2, Mail, ChevronDown, ChevronRight } from "lucide-react";
 import axios from './AxiosInstance';
+import TreeLine from './TreeLine';
 
 const Sites = () => {
 
@@ -41,10 +42,23 @@ const Sites = () => {
           setShowSuccess(false);
           }, 1500);
         } catch (err) {
-          console.error('Cannot delete - Live service using this site', err);
-          alert('Cannot delete - Live service using this site');
+          console.error('Could not delete site', err);
+          alert(err.response?.data?.error || 'Cannot delete - Live service using this site');
         }
       };
+
+    const [collapsed, setCollapsed] = useState([]);
+    const toggleSite = (siteId) => {
+        setCollapsed(prev => prev.includes(siteId) ? prev.filter(id => id !== siteId) : [...prev, siteId]);
+    };
+
+    const childrenOf = (siteId) => (sites || []).filter(site => site.parent_id === siteId);
+
+    // Each parent is followed by its children unless it has been collapsed
+    const rows = childrenOf(null).flatMap(site => [
+        site,
+        ...(collapsed.includes(site.id) ? [] : childrenOf(site.id)),
+    ]);
 
     return ( 
         <div className="min-h-screen bg-base-100 p-2 sm:p-4">
@@ -62,16 +76,37 @@ const Sites = () => {
                                 <th>Street</th> 
                                 <th>Suburb</th>
                                 <th>Running Cost</th> 
+                                <th>Management Emails</th>
                                 <th>More Actions</th>
                             </tr>
                         </thead> 
                         <tbody>
-                            {sites && sites.map((site) => (
-                                <tr key={site.id}>
-                                    <td>{site.name}</td>
+                            {rows.map((site) => (
+                                <tr key={site.id} className={site.parent_id ? 'text-xs text-base-content/60' : ''}>
+                                    <td className="relative">
+                                        {site.parent_id && <TreeLine className="left-7" />}
+                                        <div className={`flex items-center gap-1 ${site.parent_id ? 'pl-10' : ''}`}>
+                                            {!site.parent_id && (childrenOf(site.id).length > 0 ? (
+                                                <button
+                                                    className="btn btn-xs btn-square btn-ghost"
+                                                    onClick={() => toggleSite(site.id)}
+                                                    aria-expanded={!collapsed.includes(site.id)}
+                                                    aria-label={`Show or hide child sites of ${site.name}`}
+                                                >
+                                                    {collapsed.includes(site.id) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                                                </button>
+                                            ) : (
+                                                <span className="w-6 shrink-0" />
+                                            ))}
+                                            <span className={site.parent_id ? '' : 'font-semibold'}>{site.name}</span>
+                                        </div>
+                                    </td>
                                     <td>{site.street}</td>
                                     <td>{site.suburb}</td>
                                     <td>R{site.running_cost}</td>
+                                    <td>
+                                        {site.management_emails?.split(', ').map(email => <div key={email}>{email}</div>)}
+                                    </td>
                                     <td>
                                         <div className="flex gap-1">
                                             <Link to={'/sites/editsite/' + site.id} className="btn btn-sm btn-square btn-ghost" title="Edit" aria-label="Edit">

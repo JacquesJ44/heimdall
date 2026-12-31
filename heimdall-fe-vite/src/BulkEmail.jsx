@@ -63,10 +63,10 @@ const handleSubmit = async (e) => {
     }
 
     if (data.status === "captured") {
-      alert(`Email captured in the test inbox for ${data.captured_for} recipients. No email was delivered.
+      alert(`Email captured in the test inbox for ${data.captured_for} recipients, plus ${data.management_copies} management copies. No email was delivered.
            Invalid addresses: ${data.invalid_emails || null}.`);
     } else {
-      alert(`Emails sent successfully to ${data.sent_to} recipients!
+      alert(`Emails sent successfully to ${data.sent_to} recipients, plus ${data.management_copies} management copies!
            Failed to send to ${data.invalid_emails || null}.`);
       fetchHistory();
     }
@@ -108,6 +108,11 @@ return (
                 </option>
               ))}
             </select>
+            {sites.find((s) => String(s.id) === site)?.management_emails && (
+              <p className="text-xs text-gray-500 mt-1 break-words">
+                Management copy to: {sites.find((s) => String(s.id) === site).management_emails}
+              </p>
+            )}
           </div>
 
           {/* Subject */}
