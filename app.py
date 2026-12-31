@@ -22,6 +22,7 @@ import re
 from pprint import pprint
 from urllib.parse import unquote
 from income_calculator import calculate_income_12mo, to_datetime
+from email_delivery import configure_mail, send_email
 
 load_dotenv()
 
@@ -58,14 +59,7 @@ app.config['SECRET_KEY'] = os.getenv('SECRET_KEY')
 app.config['JWT_SECRET_KEY'] = os.getenv('JWT_SECRET_KEY')
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=1)
 
-# Email
-app.config['MAIL_SERVER'] = os.getenv('MAIL_SERVER')
-app.config['MAIL_PORT'] = int(os.getenv('MAIL_PORT'))
-app.config['MAIL_USE_TLS'] = os.getenv('MAIL_USE_TLS') == 'True'
-app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME')
-app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
-app.config['MAIL_DEFAULT_SENDER'] = os.getenv('MAIL_USERNAME')
-# app.config['MAIL_SUPPRESS_SEND'] = True
+configure_mail(app)
 
 serializer = URLSafeTimedSerializer(app.config['SECRET_KEY'])
 
@@ -841,9 +835,9 @@ def delete_service():
                     <p style="color: red;"><strong>This action is irreversible.</strong></p>
                 """
             )
-            mail.send(msg)
-        except Exception as e:
-            print(f"Failed to send deletion email: {str(e)}")
+            send_email(mail, msg)
+        except Exception:
+            app.logger.exception("Deletion alert email was not sent")
         return jsonify({'message': 'Site deleted successfully'}), 200
     else:
         return jsonify({'error': 'Site not found or failed to delete'}), 404
@@ -1211,10 +1205,13 @@ def send_reset_email(app, email, reset_url):
                         <a href="{reset_url}">{reset_url}</a>
                     """
         try:
-            mail.send(msg)
-            print("Email sent!")
-        except Exception as e:
-            print("Failed to send email:", e)
+            send_email(mail, msg)
+            if app.config["MAIL_DELIVERY_MODE"] == "inbox":
+                app.logger.info("Password reset email captured in the test inbox")
+            else:
+                app.logger.info("Password reset email sent")
+        except Exception:
+            app.logger.exception("Password reset email was not sent")
 
 # Route for password reset
 @app.route('/api/reset-password/<token>', methods=['POST'])
@@ -1265,6 +1262,9 @@ def get_logs():
 @app.route("/api/send_bulk_email", methods=["POST"])
 @jwt_required()
 def send_bulk_email():
+    if app.config["MAIL_DELIVERY_MODE"] == "disabled":
+        return jsonify({"status": "error", "msg": "Email delivery is disabled"}), 503
+
     data = request.json
     site_id = data.get("site_id")
     body_text = data.get("body")
@@ -1288,7 +1288,15 @@ def send_bulk_email():
     invalid_emails = []
     for email in tenants:
         try:
-            validate_email(email, check_deliverability=True)
+            test_inbox = app.config["MAIL_DELIVERY_MODE"] == "inbox"
+            address_to_check = email
+            if test_inbox and email.lower().endswith(".invalid"):
+                address_to_check = email[:-len(".invalid")] + ".test"
+            validate_email(
+                address_to_check,
+                check_deliverability=not test_inbox,
+                test_environment=test_inbox,
+            )
             valid_emails.append(email)
         except EmailNotValidError:
             invalid_emails.append(email)
@@ -1319,38 +1327,37 @@ def send_bulk_email():
                                 site_name=site['name'],
                                 subject=subject
                             )
-    sent_count = 0
-    failed = []
-
-    with mail.connect() as conn_mail:
-        # for recipient in tenants:
-        msg = Message(
-            subject=f"{subject} - {site['name']}",
-            recipients=[os.getenv('MAIL_DEFAULT_SENDER')],
-            bcc=valid_emails,
-            html=html_body
-        )
-        try:
-            conn_mail.send(msg)
-            sent_count = len(valid_emails)
-        except Exception as e:
-            failed = [{"recipient": "ALL", "error": str(e)}]
-
-    # After sending
-    if sent_count > 0:
-        db.save_mail(site['id'], subject, body_text, user_id)  # set current_user_id from JWT
-
-    if failed:
+    recipient = (
+        app.config["MAIL_DEFAULT_SENDER"]
+        if app.config["MAIL_DELIVERY_MODE"] == "inbox"
+        else os.getenv("MAIL_DEFAULT_SENDER")
+    )
+    msg = Message(
+        subject=f"{subject} - {site['name']}",
+        recipients=[recipient],
+        bcc=valid_emails,
+        html=html_body
+    )
+    try:
+        send_email(mail, msg)
+    except Exception:
+        app.logger.exception("Bulk email was not sent")
         return jsonify({
             "status": "error",
-            "msg": f"Failed to send to {len(failed)} recipients",
-            "failed": failed,
-            "sent_to": sent_count
+            "msg": "Failed to send email; check the server logs",
         }), 500
 
+    if app.config["MAIL_DELIVERY_MODE"] == "inbox":
+        return jsonify({
+            "status": "captured",
+            "captured_for": f"{len(valid_emails)} out of {len(tenants)}",
+            "invalid_emails": invalid_emails,
+        }), 200
+
+    db.save_mail(site['id'], subject, body_text, user_id)
     return jsonify({
                 "status": "success",
-                "sent_to": f'{sent_count} out of {len(tenants)}',
+                "sent_to": f'{len(valid_emails)} out of {len(tenants)}',
                 "invalid_emails": invalid_emails
             }), 200
 

@@ -62,9 +62,14 @@ const handleSubmit = async (e) => {
       return;
     }
 
-    alert(`Emails sent successfully to ${data.sent_to} recipients!
+    if (data.status === "captured") {
+      alert(`Email captured in the test inbox for ${data.captured_for} recipients. No email was delivered.
+           Invalid addresses: ${data.invalid_emails || null}.`);
+    } else {
+      alert(`Emails sent successfully to ${data.sent_to} recipients!
            Failed to send to ${data.invalid_emails || null}.`);
-    fetchHistory();
+      fetchHistory();
+    }
     setSite("");
     setSubject("");
     setMessage("");
