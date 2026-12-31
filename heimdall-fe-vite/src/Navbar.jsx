@@ -70,7 +70,7 @@ const Navbar = ({ token, setToken, message, setMessage }) => {
       ["Services", "/services"],
       ["Products", "/products"],
       ["Sites", "/sites"],
-      ["User Management", "/register"],
+      ["User Management", "/register/users"],
       ["Summary", "/summary"],
       ["Logs", "/logs"],
     ];

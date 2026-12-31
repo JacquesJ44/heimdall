@@ -43,6 +43,8 @@ EMAIL_LIST_REGEX = re.compile(
     r'(, [a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})*$'
 )
 
+USER_ROLES = ("client", "admin", "superadmin")
+
 
 app = Flask(
     __name__,
@@ -96,11 +98,15 @@ def refresh_expiring_jwts(response):
         now = datetime.now(timezone.utc)
         target_timestamp = datetime.timestamp(now + timedelta(minutes=2))
         if target_timestamp > exp_timestamp:
+            # Read the user again so that role changes and deactivation apply
+            user = db.get_user_access(get_jwt_identity())
+            if user is None or user["is_active"] == 0:
+                return response
             access_token = create_access_token(
                 identity=get_jwt_identity(),
                 additional_claims={
                     "email": claims.get("email"),
-                    "role": claims.get("role")
+                    "role": user["role"]
                 }
             )
             data = response.get_json()
@@ -144,6 +150,9 @@ def login():
 
     if not verify_password(row['password'], data['password']):
         return jsonify({"msg": "Invalid credentials"}), 401
+
+    if row['is_active'] == 0:
+        return jsonify({"msg": "This account is inactive"}), 403
 
      # ✅ Create JWT token with role + id
     access_token = create_access_token(
@@ -213,6 +222,79 @@ def register_user():
     # print("ROUTE HIT ✅")
     
     return jsonify(rows)
+
+@app.route("/api/register/users/<int:user_id>/role", methods=["PUT"])
+@jwt_required()
+def update_user_role(user_id):
+    claims = get_jwt()
+
+    if claims.get("role") != "superadmin":
+        return jsonify({"msg": "Unauthorized"}), 403
+
+    data = request.get_json(silent=True) or {}
+    new_role = data.get("role")
+
+    if new_role not in USER_ROLES:
+        return jsonify({"msg": "Invalid role"}), 400
+
+    # Prevents the last superadmin from locking everyone out
+    if str(user_id) == get_jwt_identity():
+        return jsonify({"msg": "You cannot change your own role"}), 400
+
+    old = db.get_user_access(user_id)
+    if old is None:
+        return jsonify({"msg": "User not found"}), 404
+    old_role = old["role"]
+
+    db.update_user_role(user_id, new_role)
+
+    try:
+        db.log_action(
+            user_id=claims.get("email"),
+            action="update role",
+            target_table="users",
+            target_id=user_id,
+            details=f"Role changed from {old_role} to {new_role}",
+        )
+    except Exception:
+        app.logger.exception("Role change was not logged")
+
+    return jsonify({"msg": "Role updated"}), 200
+
+@app.route("/api/register/users/<int:user_id>/active", methods=["PUT"])
+@jwt_required()
+def update_user_active(user_id):
+    claims = get_jwt()
+
+    if claims.get("role") != "superadmin":
+        return jsonify({"msg": "Unauthorized"}), 403
+
+    data = request.get_json(silent=True) or {}
+    is_active = data.get("is_active")
+
+    if not isinstance(is_active, bool):
+        return jsonify({"msg": "is_active must be true or false"}), 400
+
+    if str(user_id) == get_jwt_identity():
+        return jsonify({"msg": "You cannot deactivate your own account"}), 400
+
+    if db.get_user_access(user_id) is None:
+        return jsonify({"msg": "User not found"}), 404
+
+    db.set_user_active(user_id, is_active)
+
+    try:
+        db.log_action(
+            user_id=claims.get("email"),
+            action="activate user" if is_active else "deactivate user",
+            target_table="users",
+            target_id=user_id,
+            details="User activated" if is_active else "User deactivated",
+        )
+    except Exception:
+        app.logger.exception("User status change was not logged")
+
+    return jsonify({"msg": "User updated"}), 200
 
 @app.route("/api/register/users/<int:user_id>/sites", methods=["GET", "POST"])
 @jwt_required()

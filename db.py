@@ -91,11 +91,42 @@ class DbUtil:
         try:
             with con.cursor() as c:
                 c.execute(
-                    'SELECT * FROM users;'
+                    'SELECT id, name, surname, email, role, is_active FROM users;'
                 )
                 rows = c.fetchall()
                 col_names = [c[0] for c in c.description]
                 return [dict(zip(col_names, row)) for row in rows]
+        finally:
+            con.close()
+
+    def get_user_access(self, user_id):
+        con = self.get_connection()
+
+        try:
+            with con.cursor() as c:
+                c.execute('SELECT role, is_active FROM users WHERE id = %s', (user_id,))
+                row = c.fetchone()
+                return {"role": row[0], "is_active": row[1]} if row else None
+        finally:
+            con.close()
+
+    def set_user_active(self, user_id, is_active):
+        con = self.get_connection()
+
+        try:
+            with con.cursor() as c:
+                c.execute('UPDATE users SET is_active = %s WHERE id = %s', (int(is_active), user_id))
+                con.commit()
+        finally:
+            con.close()
+
+    def update_user_role(self, user_id, role):
+        con = self.get_connection()
+
+        try:
+            with con.cursor() as c:
+                c.execute('UPDATE users SET role = %s WHERE id = %s', (role, user_id))
+                con.commit()
         finally:
             con.close()
 
