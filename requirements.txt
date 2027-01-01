@@ -2,6 +2,8 @@ flask==3.1.0
 flask-cors==5.0.1
 flask-jwt-extended==4.7.1
 flask-mail==0.10.0
+alembic==1.16.5
+SQLAlchemy==2.0.43
 pymysql==1.1.1
 python-dotenv==1.1.0
 reportlab==4.4.3

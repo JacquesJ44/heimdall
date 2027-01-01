@@ -1,7 +1,7 @@
 import { useEffect, useState, Fragment } from "react";
 import { Link } from "react-router-dom";
 import axios from './AxiosInstance';
-import { CheckCircle, XCircle, PauseCircle, Plus, Clock, Star } from "lucide-react";
+import { CheckCircle, XCircle, PauseCircle, Plus, Clock, Star, Pencil, Trash2 } from "lucide-react";
 
 const Services = () => {
     
@@ -28,7 +28,7 @@ const Services = () => {
     setExpandedRow(expandedRow === index ? null : index);
     };
     
-    const searchableFields = ['site_name', 'unit_number', 'gpon_serial', 'onu_number', 'customer_fullname'];
+    const searchableFields = ['site_name', 'unit_number', 'gpon_serial', 'onu_number', 'customer_fullname', 'email'];
     const filteredServices = services.filter(service =>
         searchableFields.some(field =>
           (service[field] || '').toLowerCase().includes(searchQuery.toLowerCase())
@@ -63,24 +63,30 @@ const Services = () => {
         <div className="min-h-screen bg-base-100 p-2 sm:p-4">
             <div className="card w-full shadow-2xl bg-base-200 p-3 sm:p-6">
 
-                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center mb-5 gap-4">
-                    {/* Search Bar with Clear Button */}
-                    <div className="relative w-full sm:max-w-xs">
-                        <input
-                        type="text"
-                        placeholder="Search services..."
-                        className="input input-bordered w-full pr-10"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        />
-                        {searchQuery && (
-                        <button
-                            onClick={() => setSearchQuery('')}
-                            className="absolute right-2 top-1/2 transform -translate-y-1/2 text-gray-500 hover:text-gray-800"
-                        >
-                            ✕
-                        </button>
-                        )}
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start mb-5 gap-4">
+                    <div className="w-full sm:max-w-xs">
+                        {/* Search Bar with Clear Button */}
+                        <div className="relative">
+                            <input
+                            type="text"
+                            placeholder="Search services..."
+                            className="input input-bordered w-full pr-10"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            aria-describedby="service-search-help"
+                            />
+                            {searchQuery && (
+                            <button
+                                onClick={() => setSearchQuery('')}
+                                className="absolute right-2 top-1/2 transform -translate-y-1/2 text-gray-500 hover:text-gray-800"
+                            >
+                                ✕
+                            </button>
+                            )}
+                        </div>
+                        <p id="service-search-help" className="mt-1 text-xs text-gray-500">
+                            Search by site, unit number, GPON serial, ONU number, customer name or email
+                        </p>
                     </div>
 
                     {/* Add New Service Button */}
@@ -89,7 +95,7 @@ const Services = () => {
                     </Link>
                 </div>
                 
-                <div className="overflow-x-auto pb-40 -mb-40">
+                <div className="overflow-x-auto">
 <table className="table w-full text-sm">
                     <thead>
                         <tr>
@@ -98,7 +104,6 @@ const Services = () => {
                             <th>GPON Serial</th>
                             <th>ONU Number</th>
                             <th>Customer Full Name</th>
-                            <th>Debit Order Status</th>
                             <th>Status</th>
                             <th>Package</th>
                             <th>Details</th>
@@ -114,7 +119,6 @@ const Services = () => {
                             <td>{service.gpon_serial}</td>
                             <td>{service.onu_number}</td>
                             <td>{service.customer_fullname}</td>
-                            <td>{service.debit_order_status}</td>
                             <td>
                                 <span
                                     className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-semibold border ${
@@ -174,13 +178,14 @@ const Services = () => {
                             </td>
 
                             <td>
-                                <details className="dropdown dropdown-right dropdown-end">
-                                <summary className="m-1 btn ">...</summary>
-                                <ul className="p-2 shadow menu dropdown-content z-[1] bg-base-100 rounded-box w-52">
-                                    <li><Link to={'/services/editservice/' + service.id}>Edit</Link></li>
-                                    <li><button onClick={() => { setShowModal(true); setServiceToDelete(service.id) }}>Delete</button></li>
-                                </ul>
-                                </details>
+                                <div className="flex gap-1">
+                                    <Link to={'/services/editservice/' + service.id} className="btn btn-sm btn-square btn-ghost" title="Edit" aria-label="Edit">
+                                        <Pencil size={16} />
+                                    </Link>
+                                    <button onClick={() => { setShowModal(true); setServiceToDelete(service.id) }} className="btn btn-sm btn-square btn-ghost text-error" title="Delete" aria-label="Delete">
+                                        <Trash2 size={16} />
+                                    </button>
+                                </div>
                             </td>  
 
                             
@@ -189,6 +194,7 @@ const Services = () => {
                                 <tr>
                                     <td colSpan="100%">
                                     <div className="bg-white dark:bg-gray-900 p-4 rounded text-right">
+                                        <p><strong>Service ID:</strong> {service.id}</p>
                                         <p><strong>Site:</strong> {service.site_name}</p>
                                         <p><strong>Unit Number:</strong> {service.unit_number}</p>
                                         <p><strong>Name:</strong> {service.customer_fullname}</p>
@@ -208,6 +214,7 @@ const Services = () => {
                                         <p><strong>5GHz Password:</strong> {service.password_5ghz}</p>
                                         <p>---------------</p>
                                         <p><strong>Fluent Living:</strong> {service.fluent_living ? "Yes" : "No"}</p>
+                                        <p><strong>Debit Order Status:</strong> {service.debit_order_status}</p>
                                         <p><strong>Activation Date:</strong> {service.activation_date ?
                                                                                     new Date(service.activation_date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) 
                                                                                 : 'N/A'}</p>

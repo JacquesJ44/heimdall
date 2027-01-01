@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from './AxiosInstance'
+import ParentSiteSelect from './ParentSiteSelect'
+import ManagementEmailsInput from './ManagementEmailsInput'
 
 const AddSite = () => {
 
@@ -8,6 +10,8 @@ const AddSite = () => {
     const [street, setStreet] = useState('');
     const [suburb, setSuburb] = useState('');
     const [running_cost, setRunningCost] = useState('');
+    const [parent_id, setParentId] = useState('');
+    const [management_emails, setManagementEmails] = useState('');
 
     const [showSuccess, setShowSuccess] = useState(false)
     
@@ -16,7 +20,7 @@ const AddSite = () => {
     const handleSubmit = async e => {
         e.preventDefault();
         try {
-          const response = await axios.post('/api/sites/addsite', { name, street, suburb, running_cost });
+          const response = await axios.post('/api/sites/addsite', { name, street, suburb, running_cost, parent_id, management_emails });
         //   console.log(response);
           setShowSuccess(true);
           // Wait 1.5 seconds before reloading
@@ -88,6 +92,10 @@ const AddSite = () => {
                                 onChange={(e) => setRunningCost(e.target.value)}
                                 />
                         </div>
+
+                        <ParentSiteSelect value={parent_id} onChange={setParentId} />
+
+                        <ManagementEmailsInput value={management_emails} onChange={setManagementEmails} />
 
                         <div className="form-control mt-6">
                             <button className="btn btn-accent">Add Site</button>

@@ -23,7 +23,7 @@ const Register = () => {
       // Wait 1.5 seconds before reloading
       setTimeout(() => {
         // window.location.reload();   
-        navigate('/dashboard');
+        navigate('/register/users');
       }, 1500);
     } catch (error) {
       alert(error.response.data.msg);
@@ -101,10 +101,7 @@ const Register = () => {
                         </div>
 
                         <div className="form-control mt-6">
-                            <div className="flex flex-wrap justify-between gap-2">
-                                <button className="btn btn-accent">Create User</button>
-                                <button type="button" className="btn btn-warning" onClick={() => navigate("/register/users")}>Manage Users</button>
-                            </div>
+                            <button className="btn btn-accent w-full">Create User</button>
                         </div>
 
                     </form>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus } from "lucide-react";
+import { Plus, Pencil, Trash2 } from "lucide-react";
 import axios from './AxiosInstance';
 
 const Products = () => {
@@ -54,7 +54,7 @@ const Products = () => {
                             <Plus size={18} /> Add New Product
                         </Link>
                     </div>
-                    <div className="overflow-x-auto pb-40 -mb-40">
+                    <div className="overflow-x-auto">
 <table className="table table-full text-sm">
                         <thead>
                             <tr>
@@ -71,13 +71,14 @@ const Products = () => {
                                     <td>{product.selling_price}</td>
                                     <td>{product.cost_price}</td>
                                     <td>
-                                        <details className="dropdown dropdown-right dropdown-end">
-                                        <summary className="m-1 btn ">...</summary>
-                                        <ul className="p-2 shadow menu dropdown-content z-[1] bg-base-100 rounded-box w-52">
-                                            <li><Link to={'/products/editproduct/' + product.id}>Edit</Link></li>
-                                            <li><button onClick={() => { setShowModal(true); setProductToDelete(product.id) }}>Delete</button></li>
-                                        </ul>
-                                        </details>
+                                        <div className="flex gap-1">
+                                            <Link to={'/products/editproduct/' + product.id} className="btn btn-sm btn-square btn-ghost" title="Edit" aria-label="Edit">
+                                                <Pencil size={16} />
+                                            </Link>
+                                            <button onClick={() => { setShowModal(true); setProductToDelete(product.id) }} className="btn btn-sm btn-square btn-ghost text-error" title="Delete" aria-label="Delete">
+                                                <Trash2 size={16} />
+                                            </button>
+                                        </div>
                                     </td>    
                                 </tr>
                             ))}

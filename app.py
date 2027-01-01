@@ -22,6 +22,7 @@ import re
 from pprint import pprint
 from urllib.parse import unquote
 from income_calculator import calculate_income_12mo, to_datetime
+from email_delivery import configure_mail, send_email
 
 load_dotenv()
 
@@ -42,6 +43,8 @@ EMAIL_LIST_REGEX = re.compile(
     r'(, [a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})*$'
 )
 
+USER_ROLES = ("client", "admin", "superadmin")
+
 
 app = Flask(
     __name__,
@@ -58,14 +61,7 @@ app.config['SECRET_KEY'] = os.getenv('SECRET_KEY')
 app.config['JWT_SECRET_KEY'] = os.getenv('JWT_SECRET_KEY')
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=1)
 
-# Email
-app.config['MAIL_SERVER'] = os.getenv('MAIL_SERVER')
-app.config['MAIL_PORT'] = int(os.getenv('MAIL_PORT'))
-app.config['MAIL_USE_TLS'] = os.getenv('MAIL_USE_TLS') == 'True'
-app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME')
-app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
-app.config['MAIL_DEFAULT_SENDER'] = os.getenv('MAIL_USERNAME')
-# app.config['MAIL_SUPPRESS_SEND'] = True
+configure_mail(app)
 
 serializer = URLSafeTimedSerializer(app.config['SECRET_KEY'])
 
@@ -102,11 +98,15 @@ def refresh_expiring_jwts(response):
         now = datetime.now(timezone.utc)
         target_timestamp = datetime.timestamp(now + timedelta(minutes=2))
         if target_timestamp > exp_timestamp:
+            # Read the user again so that role changes and deactivation apply
+            user = db.get_user_access(get_jwt_identity())
+            if user is None or user["is_active"] == 0:
+                return response
             access_token = create_access_token(
                 identity=get_jwt_identity(),
                 additional_claims={
                     "email": claims.get("email"),
-                    "role": claims.get("role")
+                    "role": user["role"]
                 }
             )
             data = response.get_json()
@@ -150,6 +150,9 @@ def login():
 
     if not verify_password(row['password'], data['password']):
         return jsonify({"msg": "Invalid credentials"}), 401
+
+    if row['is_active'] == 0:
+        return jsonify({"msg": "This account is inactive"}), 403
 
      # ✅ Create JWT token with role + id
     access_token = create_access_token(
@@ -220,6 +223,79 @@ def register_user():
     
     return jsonify(rows)
 
+@app.route("/api/register/users/<int:user_id>/role", methods=["PUT"])
+@jwt_required()
+def update_user_role(user_id):
+    claims = get_jwt()
+
+    if claims.get("role") != "superadmin":
+        return jsonify({"msg": "Unauthorized"}), 403
+
+    data = request.get_json(silent=True) or {}
+    new_role = data.get("role")
+
+    if new_role not in USER_ROLES:
+        return jsonify({"msg": "Invalid role"}), 400
+
+    # Prevents the last superadmin from locking everyone out
+    if str(user_id) == get_jwt_identity():
+        return jsonify({"msg": "You cannot change your own role"}), 400
+
+    old = db.get_user_access(user_id)
+    if old is None:
+        return jsonify({"msg": "User not found"}), 404
+    old_role = old["role"]
+
+    db.update_user_role(user_id, new_role)
+
+    try:
+        db.log_action(
+            user_id=claims.get("email"),
+            action="update role",
+            target_table="users",
+            target_id=user_id,
+            details=f"Role changed from {old_role} to {new_role}",
+        )
+    except Exception:
+        app.logger.exception("Role change was not logged")
+
+    return jsonify({"msg": "Role updated"}), 200
+
+@app.route("/api/register/users/<int:user_id>/active", methods=["PUT"])
+@jwt_required()
+def update_user_active(user_id):
+    claims = get_jwt()
+
+    if claims.get("role") != "superadmin":
+        return jsonify({"msg": "Unauthorized"}), 403
+
+    data = request.get_json(silent=True) or {}
+    is_active = data.get("is_active")
+
+    if not isinstance(is_active, bool):
+        return jsonify({"msg": "is_active must be true or false"}), 400
+
+    if str(user_id) == get_jwt_identity():
+        return jsonify({"msg": "You cannot deactivate your own account"}), 400
+
+    if db.get_user_access(user_id) is None:
+        return jsonify({"msg": "User not found"}), 404
+
+    db.set_user_active(user_id, is_active)
+
+    try:
+        db.log_action(
+            user_id=claims.get("email"),
+            action="activate user" if is_active else "deactivate user",
+            target_table="users",
+            target_id=user_id,
+            details="User activated" if is_active else "User deactivated",
+        )
+    except Exception:
+        app.logger.exception("User status change was not logged")
+
+    return jsonify({"msg": "User updated"}), 200
+
 @app.route("/api/register/users/<int:user_id>/sites", methods=["GET", "POST"])
 @jwt_required()
 def manage_user_sites(user_id):
@@ -268,6 +344,57 @@ def sites():
     # pprint(x)
     return jsonify(x)
     
+# Sites nest one level deep: a parent can't have a parent of its own
+def validate_parent_site(parent_id, site_id=None):
+    if parent_id in (None, ""):
+        return None, None
+
+    sites_by_id = {site["id"]: site for site in db.get_all_sites()}
+    try:
+        parent = sites_by_id.get(int(parent_id))
+    except (TypeError, ValueError):
+        parent = None
+
+    if parent is None:
+        return None, "Parent site not found"
+    if parent["id"] == site_id:
+        return None, "A site cannot be its own parent"
+    if parent["parent_id"] is not None:
+        return None, "The selected parent is already a child of another site"
+    if any(site["parent_id"] == site_id for site in sites_by_id.values() if site_id is not None):
+        return None, "This site has child sites, so it cannot have a parent"
+    return parent["id"], None
+
+def is_valid_email(address, check_deliverability=True):
+    # Inbox mode works with fictional .invalid/.test addresses
+    test_inbox = app.config["MAIL_DELIVERY_MODE"] == "inbox"
+    if test_inbox and address.lower().endswith(".invalid"):
+        address = address[:-len(".invalid")] + ".test"
+    try:
+        validate_email(
+            address,
+            check_deliverability=check_deliverability and not test_inbox,
+            test_environment=test_inbox,
+        )
+    except EmailNotValidError:
+        return False
+    return True
+
+# Split a list of addresses, dropping blanks and repeats
+def parse_emails(value):
+    unique = {}
+    for address in re.split(r"[,;\s]+", value or ""):
+        if address:
+            unique.setdefault(address.lower(), address)
+    return list(unique.values())
+
+def clean_management_emails(value):
+    addresses = parse_emails(value)
+    invalid = [a for a in addresses if not is_valid_email(a, check_deliverability=False)]
+    if invalid:
+        return None, f"Invalid management email: {', '.join(invalid)}"
+    return ", ".join(addresses) or None, None
+
 # Add a site
 @app.route("/api/sites/addsite", methods=["POST"])
 @jwt_required()
@@ -307,8 +434,16 @@ def add_site():
     if row:
         return jsonify({"msg": "Site already exists!"}), 400
 
+    parent_id, error = validate_parent_site(data.get('parent_id'))
+    if error:
+        return jsonify({"msg": error}), 400
+
+    management_emails, error = clean_management_emails(data.get('management_emails'))
+    if error:
+        return jsonify({"msg": error}), 400
+
     # Save site
-    db.save_site(data['name'], data['street'], data['suburb'], runningCost)
+    db.save_site(data['name'], data['street'], data['suburb'], runningCost, parent_id, management_emails)
     return jsonify({'message': 'Site added successfully'}), 200
 
 # Delete a site
@@ -329,6 +464,9 @@ def delete_site():
     site_id = data.get('id')
     if not site_id:
         return jsonify({'error': 'Missing site ID'}), 400
+
+    if any(site["parent_id"] == site_id for site in db.get_all_sites()):
+        return jsonify({'error': 'Cannot delete - this site has child sites. Move them first.'}), 400
 
     success = db.delete_site(site_id)
     
@@ -372,8 +510,15 @@ def edit_site(site_id):
         except (InvalidOperation, ValueError):
             return jsonify({"msg": "Invalid running cost. Must be a valid decimal value."}), 400
 
-        
-        success = db.edit_site(site_id, data['name'], data['street'], data['suburb'], runningCost)
+        parent_id, error = validate_parent_site(data.get('parent_id'), site_id)
+        if error:
+            return jsonify({"msg": error}), 400
+
+        management_emails, error = clean_management_emails(data.get('management_emails'))
+        if error:
+            return jsonify({"msg": error}), 400
+
+        success = db.edit_site(site_id, data['name'], data['street'], data['suburb'], runningCost, parent_id, management_emails)
         if success > 0: 
             return jsonify({'message': 'Site edited successfully'}), 200
         else:
@@ -841,9 +986,9 @@ def delete_service():
                     <p style="color: red;"><strong>This action is irreversible.</strong></p>
                 """
             )
-            mail.send(msg)
-        except Exception as e:
-            print(f"Failed to send deletion email: {str(e)}")
+            send_email(mail, msg)
+        except Exception:
+            app.logger.exception("Deletion alert email was not sent")
         return jsonify({'message': 'Site deleted successfully'}), 200
     else:
         return jsonify({'error': 'Site not found or failed to delete'}), 404
@@ -1158,12 +1303,8 @@ def summary():
 @app.route("/api/parent-sites", methods=["GET"])
 @jwt_required()
 def parent_sites():
-    # Example structure from DB
-    data = {
-        "4 on O": ["343 on B", "146 on M"],
-        "6 on N": ["100 on M"],
-    }
-    return jsonify(data)
+    user_id = get_jwt_identity() if get_jwt().get("role") == "client" else None
+    return jsonify(db.get_parent_sites(user_id))
 
 
 # Route for the navbar
@@ -1211,10 +1352,13 @@ def send_reset_email(app, email, reset_url):
                         <a href="{reset_url}">{reset_url}</a>
                     """
         try:
-            mail.send(msg)
-            print("Email sent!")
-        except Exception as e:
-            print("Failed to send email:", e)
+            send_email(mail, msg)
+            if app.config["MAIL_DELIVERY_MODE"] == "inbox":
+                app.logger.info("Password reset email captured in the test inbox")
+            else:
+                app.logger.info("Password reset email sent")
+        except Exception:
+            app.logger.exception("Password reset email was not sent")
 
 # Route for password reset
 @app.route('/api/reset-password/<token>', methods=['POST'])
@@ -1265,6 +1409,9 @@ def get_logs():
 @app.route("/api/send_bulk_email", methods=["POST"])
 @jwt_required()
 def send_bulk_email():
+    if app.config["MAIL_DELIVERY_MODE"] == "disabled":
+        return jsonify({"status": "error", "msg": "Email delivery is disabled"}), 503
+
     data = request.json
     site_id = data.get("site_id")
     body_text = data.get("body")
@@ -1287,10 +1434,9 @@ def send_bulk_email():
     valid_emails = []
     invalid_emails = []
     for email in tenants:
-        try:
-            validate_email(email, check_deliverability=True)
+        if is_valid_email(email):
             valid_emails.append(email)
-        except EmailNotValidError:
+        else:
             invalid_emails.append(email)
 
     # print("VALID EMAILS:")
@@ -1306,6 +1452,17 @@ def send_bulk_email():
     if site is None:
         return jsonify({"status": "error", "msg": "Site not found"}), 404
 
+    # The site's management addresses get a blind copy of the same message
+    tenant_addresses = {email.lower() for email in valid_emails}
+    management_emails = []
+    for email in parse_emails(site.get("management_emails")):
+        if email.lower() in tenant_addresses:
+            continue
+        if is_valid_email(email):
+            management_emails.append(email)
+        else:
+            invalid_emails.append(email)
+
     # Convert newlines to <br> for HTML formatting
     body_text_html = body_text.replace("\n", "<br>")
 
@@ -1319,38 +1476,39 @@ def send_bulk_email():
                                 site_name=site['name'],
                                 subject=subject
                             )
-    sent_count = 0
-    failed = []
-
-    with mail.connect() as conn_mail:
-        # for recipient in tenants:
-        msg = Message(
-            subject=f"{subject} - {site['name']}",
-            recipients=[os.getenv('MAIL_DEFAULT_SENDER')],
-            bcc=valid_emails,
-            html=html_body
-        )
-        try:
-            conn_mail.send(msg)
-            sent_count = len(valid_emails)
-        except Exception as e:
-            failed = [{"recipient": "ALL", "error": str(e)}]
-
-    # After sending
-    if sent_count > 0:
-        db.save_mail(site['id'], subject, body_text, user_id)  # set current_user_id from JWT
-
-    if failed:
+    recipient = (
+        app.config["MAIL_DEFAULT_SENDER"]
+        if app.config["MAIL_DELIVERY_MODE"] == "inbox"
+        else os.getenv("MAIL_DEFAULT_SENDER")
+    )
+    msg = Message(
+        subject=f"{subject} - {site['name']}",
+        recipients=[recipient],
+        bcc=valid_emails + management_emails,
+        html=html_body
+    )
+    try:
+        send_email(mail, msg)
+    except Exception:
+        app.logger.exception("Bulk email was not sent")
         return jsonify({
             "status": "error",
-            "msg": f"Failed to send to {len(failed)} recipients",
-            "failed": failed,
-            "sent_to": sent_count
+            "msg": "Failed to send email; check the server logs",
         }), 500
 
+    if app.config["MAIL_DELIVERY_MODE"] == "inbox":
+        return jsonify({
+            "status": "captured",
+            "captured_for": f"{len(valid_emails)} out of {len(tenants)}",
+            "management_copies": len(management_emails),
+            "invalid_emails": invalid_emails,
+        }), 200
+
+    db.save_mail(site['id'], subject, body_text, user_id)
     return jsonify({
                 "status": "success",
-                "sent_to": f'{sent_count} out of {len(tenants)}',
+                "sent_to": f'{len(valid_emails)} out of {len(tenants)}',
+                "management_copies": len(management_emails),
                 "invalid_emails": invalid_emails
             }), 200
 
