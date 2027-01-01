@@ -104,7 +104,6 @@ const Services = () => {
                             <th>GPON Serial</th>
                             <th>ONU Number</th>
                             <th>Customer Full Name</th>
-                            {/* <th>Debit Order Status</th> */}
                             <th>Status</th>
                             <th>Package</th>
                             <th>Details</th>
@@ -120,7 +119,6 @@ const Services = () => {
                             <td>{service.gpon_serial}</td>
                             <td>{service.onu_number}</td>
                             <td>{service.customer_fullname}</td>
-                            {/* <td>{service.debit_order_status}</td> */}
                             <td>
                                 <span
                                     className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-semibold border ${
@@ -196,6 +194,7 @@ const Services = () => {
                                 <tr>
                                     <td colSpan="100%">
                                     <div className="bg-white dark:bg-gray-900 p-4 rounded text-right">
+                                        <p><strong>Service ID:</strong> {service.id}</p>
                                         <p><strong>Site:</strong> {service.site_name}</p>
                                         <p><strong>Unit Number:</strong> {service.unit_number}</p>
                                         <p><strong>Name:</strong> {service.customer_fullname}</p>
